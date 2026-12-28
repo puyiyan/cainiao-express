@@ -30,6 +30,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.cookies import SimpleCookie
@@ -115,7 +116,7 @@ def call_api(jar, api, payload, host=HOST, jsv="2.6.1",
              referer=REFERER, tries=3):
     """通用 mtop 调用。换网关时首次多为 TOKEN_EMPTY，会自动重签重试。"""
     last = {}
-    for _ in range(tries):
+    for attempt in range(tries):
         token = jar.data.get("_m_h5_tk", "").split("_")[0]
         t = str(int(time.time() * 1000))
         data_str = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -139,8 +140,10 @@ def call_api(jar, api, payload, host=HOST, jsv="2.6.1",
                 jar.update_from_response(r)
             last = json.loads(raw)
         except Exception as e:
-            msg = "FAIL_LOCAL::" + str(e)
-            return {"ret": [msg]}, msg
+            # 本地网络异常（如 TLS 握手超时）先重试，避免一次抖动被误判为登录失效
+            last = {"ret": ["FAIL_LOCAL::" + str(e)]}
+            time.sleep(0.7)
+            continue
 
         ret = (last.get("ret") or [""])[0]
         if ret.startswith("SUCCESS"):
@@ -362,6 +365,38 @@ def auth_age_days(label):
     except Exception:
         return None
     return (time.time() - t) / 86400.0
+
+
+CRED_RENEW_DAYS = 5.0   # 实测：浏览器导出的会话 Cookie 约 5 天被服务端回收
+CRED_WARN_DAYS = 4.0    # 到第 4 天就提示重扫，留出缓冲
+
+
+def cred_age_days(path):
+    """Cookie 文件的修改时间 ≈ 上次扫码授权的时刻"""
+    try:
+        return (time.time() - os.stat(path).st_mtime) / 86400.0
+    except Exception:
+        return None
+
+
+def credential_note(accounts):
+    """凭据寿命提示：日报末尾附一行，快到期时加警告"""
+    parts, warns = [], []
+    for label, _jar, path in accounts:
+        if path == "<inline>":
+            continue
+        age = cred_age_days(path)
+        if age is None:
+            continue
+        parts.append(f"{label} {age:.1f} 天")
+        if age >= CRED_WARN_DAYS:
+            warns.append(label)
+    if not parts:
+        return None
+    line = "凭据：" + " / ".join(parts)
+    if warns:
+        line += f"\n⚠ {'、'.join(warns)} 的登录态已用 {CRED_WARN_DAYS:.0f} 天以上，约 {CRED_RENEW_DAYS:.0f} 天会失效，建议尽快重扫"
+    return line
 
 
 def perm_warn(path):
@@ -682,9 +717,10 @@ def main():
             sys.exit(2)
         for label, n in per_account:
             record_auth(label, n)
-            age = auth_age_days(label)
-            if age is not None and age > 7:
-                pass  # 本次已成功，历史陈旧不算问题
+        if args.quiet:
+            # 早间静默检测：一切正常时不产生任何输出
+            log_run(mode, {"ret": ret, "accounts": per_account}, time.time() - t0)
+            sys.exit(0)
         print(f"OK::{len(packages)}")
         for label, n in per_account:
             print(f"  {label}: {n} 条", file=sys.stderr)
@@ -827,6 +863,9 @@ def main():
         for r, old in changed:
             print(f"状态变化  {tag_of(r, multi)}{r['company']} {r['mailNo']}  {old} → {r['status_text']}"
                   + (f"  取件码 {r['pickup_code']}" if r.get("pickup_code") else ""))
+        note = credential_note(accounts)
+        if note:
+            print(note)
         log_run("diff", {"new": len(new_rows), "changed": len(changed)}, time.time() - t0)
         return
 
