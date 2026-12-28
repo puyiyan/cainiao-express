@@ -23,7 +23,7 @@ python3 scripts/cainiao_mine.py --check
 python3 scripts/cainiao_mine.py --diff --quiet
 ```
 
-其他开关：`--json` 结构化输出、`--pending` 只看未签收、`--all` 连物流异常一起看、`--signed` 补看最近已签收、`--no-code` 跳过取件码查询（快约 2 秒）。
+其他开关：`--json` 结构化输出、`--pending` 只看未签收、`--all` 连物流异常一起看、`--signed` 补看最近已签收、`--no-code` 跳过取件码查询（快约 2 秒）、`--check --quiet` 只报失效不报正常（给早间检测用）。
 
 ## 输出怎么读
 
@@ -90,8 +90,12 @@ python3 scripts/qr_browser.py relogin --account b --reset   # 家人（~/.cainia
 
 - 快照 `~/.cainiao_state.json`（600）：首跑 `--diff` 只建基线不报变化，之后只报「新包裹」和「状态变化」
 - `--diff --quiet` 无变化零输出，适合挂定时任务（当前：每天 18:10，云电脑）
+- **日报末尾自带凭据寿命**：`凭据：我 2.1 天 / 家人 0.3 天`；某账号超过 4 天会追加一行重扫警告。寿命按 Cookie 文件修改时间算，重扫后自动归零
+- **早间静默检测**：`python3 scripts/cainiao_mine.py --check --quiet` —— 正常时零输出（退出码 0），失效时输出 `EXPIRED::原因`（退出码 2）。当前：每天 08:00 跑，只在掉线时打扰
 - 运行日志 `~/.cainiao_run.log`：每行 JSON，记录模式、耗时、账号条数、待取件数；排查「昨天为什么没推」先看它
-- `~/.cainiao_auth.json`：每账号最后一次成功访问时间；`--check` 会在长时间未通时给提示
+- `~/.cainiao_auth.json`：每账号最后一次成功访问时间；`--check` 会据此判断多久没通
+
+**实测寿命**：浏览器扫码导出的会话 Cookie 大约 5 天被服务端回收（不是网络问题，也不是云电脑 IP 变化——失效后在家庭宽带测同样报 Session 过期）。根因是会话缺少 `sdkSilent` 续期链，只能靠一次性登录票支撑。所以重扫要按 4~5 天为周期预防
 
 **云电脑与 Mac mini Home 是两台独立机器，各需一份脚本 + Cookie**：
 
